@@ -86,6 +86,12 @@
         .info-val.today {
             color: #38bdf8;
         }
+        .info-val.under {
+            color: #4ade80;
+        }
+        .info-val.over {
+            color: #f87171;
+        }
         .board-wrapper {
             background: #242424;
             padding: 8px 12px 6px 6px;
@@ -281,7 +287,7 @@
         <div>手数: <span id="move-count" class="info-val">0</span></div>
         <div>目標: <span id="target-moves" class="info-val target">--</span>手</div>
         <div>今日: <span id="today-plays" class="info-val today">0</span>回</div>
-        <div>ベスト: <span id="best-moves" class="info-val">--</span></div>
+        <div>ベスト: <span id="best-diff" class="info-val">--</span></div>
     </div>
 
     <div class="board-wrapper">
@@ -328,7 +334,7 @@
         const moveCountEl = document.getElementById('move-count');
         const targetMovesEl = document.getElementById('target-moves');
         const todayPlaysEl = document.getElementById('today-plays');
-        const bestMovesEl = document.getElementById('best-moves');
+        const bestDiffEl = document.getElementById('best-diff');
         const messageEl = document.getElementById('message');
         const solTextEl = document.getElementById('solution-text');
         const guideBtn = document.getElementById('guide-btn');
@@ -341,6 +347,22 @@
         const bishopDirs = [
             [-1, -1], [-1, 1], [1, -1], [1, 1]
         ];
+
+        function formatGolfDiff(diff) {
+            if (diff === 0) return '±0';
+            return diff > 0 ? `+${diff}` : `${diff}`;
+        }
+
+        function applyDiffStyle(el, diff) {
+            el.classList.remove('under', 'over', 'target');
+            if (diff < 0) {
+                el.classList.add('under');
+            } else if (diff > 0) {
+                el.classList.add('over');
+            } else {
+                el.classList.add('target');
+            }
+        }
 
         function getTodayKey() {
             const now = new Date();
@@ -395,15 +417,20 @@
         }
 
         function updateBestDisplay() {
-            const best = localStorage.getItem(`hunter_best_${mode}`);
-            bestMovesEl.textContent = best ? `${best}手` : '--';
+            const raw = localStorage.getItem(`hunter_best_diff_${mode}`);
+            if (raw === null) {
+                bestDiffEl.textContent = '--';
+                bestDiffEl.classList.remove('under', 'over', 'target');
+                return;
+            }
+            const bestDiff = parseInt(raw, 10);
+            bestDiffEl.textContent = formatGolfDiff(bestDiff);
+            applyDiffStyle(bestDiffEl, bestDiff);
         }
 
-        // 飛び越し禁止ルールに完全準拠した合法手生成（activeTargetsを障害物として扱う）
         function getValidMoves(r, c, pieceType, activeTargets = targets) {
             const moves = [];
             if (pieceType === 'KNIGHT') {
-                // ナイトは他の駒を飛び越えられる
                 for (const [dr, dc] of knightOffsets) {
                     const nr = r + dr;
                     const nc = c + dc;
@@ -412,14 +439,13 @@
                     }
                 }
             } else {
-                // ビショップは途中に未回収の★があるとそのマスで止まり、奥へは進めない
                 for (const [dr, dc] of bishopDirs) {
                     let nr = r + dr;
                     let nc = c + dc;
                     while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE) {
                         moves.push([nr, nc]);
                         if (activeTargets.some(t => t.r === nr && t.c === nc)) {
-                            break; // ★を捕獲した地点でストップ（飛び越し不可）
+                            break;
                         }
                         nr += dr;
                         nc += dc;
@@ -429,7 +455,6 @@
             return moves;
         }
 
-        // 生成されたルートが、飛び越し禁止ルール下で実際に実行可能かを検証する関数
         function isPathValidUnderRules(startR, startC, initialPiece, path, targetList) {
             let simR = startR;
             let simC = startC;
@@ -479,8 +504,8 @@
                 let failed = false;
 
                 const desiredTotalSteps = (Math.random() < 0.65)
-                    ? TARGET_TOTAL + 1 + Math.floor(Math.random() * 4) // 6〜9手
-                    : TARGET_TOTAL; // 5手
+                    ? TARGET_TOTAL + 1 + Math.floor(Math.random() * 4)
+                    : TARGET_TOTAL;
 
                 const extraTransitSteps = desiredTotalSteps - TARGET_TOTAL;
                 let transitBeforeIndices = new Set();
@@ -531,7 +556,6 @@
                     }
                 }
 
-                // 後から配置された★が途中の斜線を塞いでいないか厳密チェック
                 if (!failed && tempTargets.length === TARGET_TOTAL) {
                     if (isPathValidUnderRules(pieceR, pieceC, currentPiece, tempPath, tempTargets)) {
                         targets = tempTargets;
@@ -541,11 +565,9 @@
                 }
             }
 
-            // フォールバック（確実に飛び越しなしで解ける配置）
             if (!validSetup) {
                 if (mode === 'BISHOP') {
-                    pieceR = 7; pieceC = 2; // C1
-                    targets = [{r: 5, c: 0}, {r: 2, c: 3}, {r: 0, c: 1}, {r: 4, c: 5}, {r: 7, c: 2}];
+                    pieceR = 7; pieceC = 2;
                     targets = [{r: 5, c: 0}, {r: 2, c: 3}, {r: 0, c: 1}, {r: 3, c: 4}, {r: 6, c: 7}];
                     optimalPath = targets.map(t => ({r: t.r, c: t.c, usedPiece: 'BISHOP', isTarget: true}));
                 } else {
@@ -591,7 +613,8 @@
             } else {
                 solTextEl.style.display = 'none';
                 if (stageClear) {
-                    messageEl.textContent = `クリア！ ${moveCount}手で全回収`;
+                    const diff = moveCount - optimalPath.length;
+                    messageEl.textContent = `クリア！ ${moveCount}手（スコア ${formatGolfDiff(diff)}）`;
                 } else {
                     updateStatusMessage();
                 }
@@ -704,15 +727,22 @@
 
             if (targets.length === 0) {
                 stageClear = true;
-                const key = `hunter_best_${mode}`;
-                const prevBest = parseInt(localStorage.getItem(key) || '999', 10);
+                const diff = moveCount - optimalPath.length;
+                const diffLabel = formatGolfDiff(diff);
+
+                const key = `hunter_best_diff_${mode}`;
+                const prevRaw = localStorage.getItem(key);
                 let recordText = '';
-                if (moveCount < prevBest) {
-                    localStorage.setItem(key, String(moveCount));
-                    recordText = '（🎉 自己ベスト更新！）';
+                if (prevRaw === null || diff < parseInt(prevRaw, 10)) {
+                    localStorage.setItem(key, String(diff));
+                    recordText = '（🎉 ベストスコア更新！）';
                 }
                 updateBestDisplay();
-                messageEl.textContent = `クリア！ ${moveCount}手で全回収 ${recordText}`;
+
+                const perfMsg = diff < 0
+                    ? `⛳ ショートカット達成（${diffLabel}）！`
+                    : (diff === 0 ? '✨ パー達成（±0）！' : `スコア ${diffLabel}`);
+                messageEl.textContent = `クリア！ ${moveCount}手・${perfMsg}${recordText}`;
             } else {
                 updateStatusMessage();
             }
